@@ -1,6 +1,7 @@
--- ============================================
---           🌙 luna.master v3.2
---      Blox Fruits | FLY+FARM FIXED
+ -- ============================================
+--           🌙 luna.master v4.0
+--      Blox Fruits | AI FLY + AUTOFARM
+--         MOBILE OPTIMIZED | TOPT Style
 -- ============================================
 
 local Players = game:GetService("Players")
@@ -11,10 +12,10 @@ local player = Players.LocalPlayer
 local character = player.Character or player.CharacterAdded:Wait()
 local humanoid = character:WaitForChild("Humanoid")
 local rootPart = character:WaitForChild("HumanoidRootPart")
-local camera = workspace.CurrentCamera
 
 local farming = false
 local flying = false
+local flyTarget = nil  -- Vector3 цель для ИИ-полёта
 local statusMsg = "Готов!"
 
 player.CharacterAdded:Connect(function(char)
@@ -87,21 +88,23 @@ local function getQuest(lvl)
 end
 
 -- ============================================
---           ПОЛЁТ
+--     ИИ-ПОЛЁТ: летит к цели как AI
+--     Не зависит от камеры — сам знает куда
 -- ============================================
 
 local flyBody = nil
 local flyGyro = nil
+local AI_FLY_SPEED = 180  -- скорость ИИ-полёта
 
 local function enableFlight()
     if flyBody then return end
     flyBody = Instance.new("BodyVelocity")
-    flyBody.MaxForce = Vector3.new(1e9,1e9,1e9)
+    flyBody.MaxForce = Vector3.new(1e9, 1e9, 1e9)
     flyBody.Velocity = Vector3.zero
     flyBody.Parent = rootPart
 
     flyGyro = Instance.new("BodyGyro")
-    flyGyro.MaxTorque = Vector3.new(1e9,1e9,1e9)
+    flyGyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
     flyGyro.P = 1e6
     flyGyro.D = 100
     flyGyro.Parent = rootPart
@@ -113,24 +116,45 @@ local function disableFlight()
     if flyBody then flyBody:Destroy() flyBody = nil end
     if flyGyro then flyGyro:Destroy() flyGyro = nil end
     if humanoid then humanoid.PlatformStand = false end
+    flyTarget = nil
 end
 
--- Полёт работает ВСЕГДА когда farming=true ИЛИ flying=true
+-- ИИ-логика полёта: летит к flyTarget плавно
 RunService.Heartbeat:Connect(function()
     if not rootPart or not humanoid then return end
     local shouldFly = flying or farming
+
     if shouldFly then
         if not flyBody then enableFlight() end
-        local cf = camera.CFrame
-        flyBody.Velocity = cf.LookVector * 200
-        flyGyro.CFrame = cf
+
+        if flyTarget then
+            -- ИИ летит к цели
+            local myPos = rootPart.Position
+            local direction = (flyTarget - myPos)
+            local dist = direction.Magnitude
+
+            if dist > 5 then
+                -- Нормализуем и умножаем на скорость
+                local velocity = direction.Unit * AI_FLY_SPEED
+                flyBody.Velocity = velocity
+                -- Поворачиваем персонажа в сторону полёта
+                flyGyro.CFrame = CFrame.lookAt(myPos, flyTarget)
+            else
+                -- Прилетели! Останавливаемся
+                flyBody.Velocity = Vector3.zero
+                flyTarget = nil
+            end
+        else
+            -- Без цели — зависаем на месте (не падаем)
+            flyBody.Velocity = Vector3.new(0, 0, 0)
+        end
     else
         if flyBody then disableFlight() end
     end
 end)
 
 -- ============================================
---           БОЕВЫЕ ФУНКЦИИ
+--           ПОИСК МОБОВ
 -- ============================================
 
 local function findMob(name)
@@ -153,17 +177,6 @@ local function findMob(name)
     return nearest, minDist
 end
 
-local function tweenTo(target)
-    if not rootPart then return end
-    local tween = TweenService:Create(
-        rootPart,
-        TweenInfo.new(0.12, Enum.EasingStyle.Linear),
-        {CFrame = target}
-    )
-    tween:Play()
-    tween.Completed:Wait()
-end
-
 local function meleeAttack(mob)
     if not mob or not rootPart then return end
     local root = mob:FindFirstChild("HumanoidRootPart")
@@ -181,14 +194,13 @@ local function meleeAttack(mob)
 end
 
 -- ============================================
--- АВТОФАРМ — БЕЗ РЕЖИМА ОЖИДАНИЯ
+-- АВТОФАРМ — ИИ сам летит к мобу
 -- ============================================
 
 task.spawn(function()
     while true do
         task.wait(0.05)
 
-        -- Кнопки всегда работают, просто пропускаем фарм
         if not farming then
             statusMsg = "✅ Готов!"
             continue
@@ -202,36 +214,37 @@ task.spawn(function()
 
         local lvl = getLevel()
         local quest = getQuest(lvl)
-        statusMsg = "⚔️ Lv."..lvl.." | "..quest.mob
-
         local mob, dist = findMob(quest.mob)
 
         if mob then
             local root = mob:FindFirstChild("HumanoidRootPart")
             if not root then continue end
 
-            if dist > 15 then
-                tweenTo(CFrame.new(
-                    root.Position + Vector3.new(0, 2, -4)
-                ))
-                task.wait(0.08)
-            end
-
-            local hum = mob:FindFirstChildOfClass("Humanoid")
-            if hum and hum.Health > 0 then
-                meleeAttack(mob)
+            if dist > 12 then
+                -- ИИ летит к мобу
+                statusMsg = "✈️ Лечу к: " .. quest.mob
+                flyTarget = root.Position + Vector3.new(0, 2, -3)
+                task.wait(0.1)
+            else
+                -- Атакуем
+                flyTarget = nil
+                statusMsg = "⚔️ Атакую: " .. quest.mob .. " | Lv." .. lvl
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    meleeAttack(mob)
+                end
             end
         else
-            statusMsg = "🗺️ Лечу в: "..quest.island
-            -- Летим в зону (полёт уже включён через farming)
-            rootPart.CFrame = CFrame.new(quest.pos)
-            task.wait(1)
+            -- Моб не найден — летим в зону квеста
+            statusMsg = "🗺️ Лечу на: " .. quest.island
+            flyTarget = quest.pos + Vector3.new(0, 15, 0)
+            task.wait(1.5)
         end
     end
 end)
 
 -- ============================================
---                   GUI
+--        GUI — СТИЛЬ TOPT.CC (МОБИЛКА)
 -- ============================================
 
 pcall(function()
@@ -246,280 +259,270 @@ gui.IgnoreGuiInset = true
 gui.DisplayOrder = 999
 gui.Parent = player.PlayerGui
 
--- Главное окно
+-- ========== ГЛАВНОЕ ОКНО ==========
 local win = Instance.new("Frame")
-win.Size = UDim2.new(0, 310, 0, 430)
-win.Position = UDim2.new(0.5,-155,0.5,-215)
-win.BackgroundColor3 = Color3.fromRGB(6,6,18)
+win.Size = UDim2.new(0, 370, 0, 500)
+win.Position = UDim2.new(0.5, -185, 0.5, -250)
+win.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
 win.BorderSizePixel = 0
 win.Active = true
 win.Draggable = true
 win.Parent = gui
-Instance.new("UICorner",win).CornerRadius = UDim.new(0,20)
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 18)
 
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Color = Color3.fromRGB(120,50,255)
-mainStroke.Thickness = 2
-mainStroke.Parent = win
+-- Тень окна
+local shadow = Instance.new("Frame")
+shadow.Size = UDim2.new(1, 12, 1, 12)
+shadow.Position = UDim2.new(0, -6, 0, -6)
+shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+shadow.BackgroundTransparency = 0.6
+shadow.BorderSizePixel = 0
+shadow.ZIndex = -1
+shadow.Parent = win
+Instance.new("UICorner", shadow).CornerRadius = UDim.new(0, 24)
 
--- Шапка
+-- ========== ШАПКА (как TOPT.CC) ==========
 local header = Instance.new("Frame")
-header.Size = UDim2.new(1,0,0,55)
-header.BackgroundColor3 = Color3.fromRGB(12,6,30)
+header.Size = UDim2.new(1, 0, 0, 60)
+header.Position = UDim2.new(0, 0, 0, 0)
+header.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
 header.BorderSizePixel = 0
-header.ZIndex = 2
+header.ZIndex = 3
 header.Parent = win
-Instance.new("UICorner",header).CornerRadius = UDim.new(0,20)
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 18)
 
-local hGrad = Instance.new("UIGradient")
-hGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0,  Color3.fromRGB(120,30,255)),
-    ColorSequenceKeypoint.new(0.5,Color3.fromRGB(60,60,220)),
-    ColorSequenceKeypoint.new(1,  Color3.fromRGB(30,130,255)),
-})
-hGrad.Parent = header
+local headerLine = Instance.new("Frame")
+headerLine.Size = UDim2.new(1, 0, 0, 1)
+headerLine.Position = UDim2.new(0, 0, 1, -1)
+headerLine.BackgroundColor3 = Color3.fromRGB(58, 58, 60)
+headerLine.BorderSizePixel = 0
+headerLine.ZIndex = 4
+headerLine.Parent = header
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1,-55,1,0)
-titleLbl.Position = UDim2.new(0,12,0,0)
+titleLbl.Size = UDim2.new(1, -100, 1, 0)
+titleLbl.Position = UDim2.new(0, 18, 0, 0)
 titleLbl.BackgroundTransparency = 1
-titleLbl.TextColor3 = Color3.new(1,1,1)
+titleLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextScaled = true
-titleLbl.Text = "🌙 luna.master v3.2"
-titleLbl.ZIndex = 3
+titleLbl.TextSize = 18
+titleLbl.Text = "🌙 luna.master  |  Blox Fruits"
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.ZIndex = 4
 titleLbl.Parent = header
 
--- Закрыть
+-- Кнопка закрыть
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0,34,0,34)
-closeBtn.Position = UDim2.new(1,-42,0,10)
-closeBtn.BackgroundColor3 = Color3.fromRGB(210,40,60)
-closeBtn.TextColor3 = Color3.new(1,1,1)
+closeBtn.Size = UDim2.new(0, 32, 0, 32)
+closeBtn.Position = UDim2.new(1, -46, 0.5, -16)
+closeBtn.BackgroundColor3 = Color3.fromRGB(58, 58, 60)
+closeBtn.TextColor3 = Color3.fromRGB(160, 160, 165)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.Text = "✕"
-closeBtn.TextScaled = true
+closeBtn.TextSize = 16
 closeBtn.BorderSizePixel = 0
 closeBtn.ZIndex = 5
-closeBtn.Parent = win
-Instance.new("UICorner",closeBtn).CornerRadius = UDim.new(0,8)
+closeBtn.Parent = header
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
 closeBtn.MouseButton1Click:Connect(function() win.Visible = false end)
 closeBtn.TouchTap:Connect(function() win.Visible = false end)
 
--- Открыть
+-- ========== КНОПКА ОТКРЫТЬ ==========
 local openBtn = Instance.new("TextButton")
-openBtn.Size = UDim2.new(0,50,0,50)
-openBtn.Position = UDim2.new(0,6,0.5,-25)
-openBtn.BackgroundColor3 = Color3.fromRGB(100,30,220)
-openBtn.TextColor3 = Color3.new(1,1,1)
+openBtn.Size = UDim2.new(0, 54, 0, 54)
+openBtn.Position = UDim2.new(0, 8, 0.5, -27)
+openBtn.BackgroundColor3 = Color3.fromRGB(44, 44, 46)
+openBtn.TextColor3 = Color3.new(1, 1, 1)
 openBtn.Font = Enum.Font.GothamBold
 openBtn.Text = "🌙"
-openBtn.TextScaled = true
+openBtn.TextSize = 24
 openBtn.BorderSizePixel = 0
 openBtn.ZIndex = 5
 openBtn.Parent = gui
-Instance.new("UICorner",openBtn).CornerRadius = UDim.new(1,0)
+Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
 openBtn.MouseButton1Click:Connect(function() win.Visible = true end)
 openBtn.TouchTap:Connect(function() win.Visible = true end)
 
--- ТАБ-ПАНЕЛЬ
+-- ========== ТАБ-БАР (как TOPT.CC) ==========
 local tabBar = Instance.new("Frame")
-tabBar.Size = UDim2.new(1,-16,0,40)
-tabBar.Position = UDim2.new(0,8,0,60)
-tabBar.BackgroundColor3 = Color3.fromRGB(16,8,36)
+tabBar.Size = UDim2.new(1, -24, 0, 48)
+tabBar.Position = UDim2.new(0, 12, 0, 68)
+tabBar.BackgroundColor3 = Color3.fromRGB(44, 44, 46)
 tabBar.BorderSizePixel = 0
 tabBar.Parent = win
-Instance.new("UICorner",tabBar).CornerRadius = UDim.new(0,12)
+Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 14)
 
-local tLayout = Instance.new("UIListLayout")
-tLayout.FillDirection = Enum.FillDirection.Horizontal
-tLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-tLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-tLayout.Padding = UDim.new(0,6)
-tLayout.Parent = tabBar
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.Parent = tabBar
+
+local tabPadding = Instance.new("UIPadding")
+tabPadding.PaddingLeft = UDim.new(0, 4)
+tabPadding.PaddingRight = UDim.new(0, 4)
+tabPadding.Parent = tabBar
+
+-- Контент-зона
+local contentZone = Instance.new("Frame")
+contentZone.Size = UDim2.new(1, -24, 0, 360)
+contentZone.Position = UDim2.new(0, 12, 0, 124)
+contentZone.BackgroundTransparency = 1
+contentZone.Parent = win
 
 local pages = {}
 
 local function newPage()
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(1,-16,0,310)
-    f.Position = UDim2.new(0,8,0,106)
+    local f = Instance.new("ScrollingFrame")
+    f.Size = UDim2.new(1, 0, 1, 0)
     f.BackgroundTransparency = 1
+    f.BorderSizePixel = 0
+    f.ScrollBarThickness = 0
+    f.CanvasSize = UDim2.new(0, 0, 0, 0)
+    f.AutomaticCanvasSize = Enum.AutomaticSize.Y
     f.Visible = false
-    f.Parent = win
+    f.Parent = contentZone
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 8)
+    layout.FillDirection = Enum.FillDirection.Vertical
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layout.Parent = f
+
     return f
 end
 
 local function switchTab(name)
-    for k,v in pairs(pages) do
-        local on = k==name
-        v.btn.BackgroundColor3 = on
-            and Color3.fromRGB(110,40,240)
-            or  Color3.fromRGB(22,12,48)
-        v.btn.TextColor3 = on
-            and Color3.new(1,1,1)
-            or  Color3.fromRGB(150,120,210)
+    for k, v in pairs(pages) do
+        local on = k == name
+        if on then
+            v.btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            v.btn.TextColor3 = Color3.fromRGB(20, 20, 20)
+        else
+            v.btn.BackgroundColor3 = Color3.fromRGB(44, 44, 46)
+            v.btn.TextColor3 = Color3.fromRGB(160, 160, 165)
+        end
         v.page.Visible = on
     end
 end
 
 local function addTab(icon, name)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0,88,0,30)
-    btn.BackgroundColor3 = Color3.fromRGB(22,12,48)
-    btn.TextColor3 = Color3.fromRGB(150,120,210)
+    btn.Size = UDim2.new(0, 82, 0, 38)
+    btn.BackgroundColor3 = Color3.fromRGB(44, 44, 46)
+    btn.TextColor3 = Color3.fromRGB(160, 160, 165)
     btn.Font = Enum.Font.GothamBold
-    btn.TextScaled = true
-    btn.Text = icon.." "..name
+    btn.TextSize = 13
+    btn.Text = icon .. " " .. name
     btn.BorderSizePixel = 0
     btn.Parent = tabBar
-    Instance.new("UICorner",btn).CornerRadius = UDim.new(0,8)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 11)
     local pg = newPage()
-    pages[name] = {btn=btn, page=pg}
+    pages[name] = {btn = btn, page = pg}
     btn.MouseButton1Click:Connect(function() switchTab(name) end)
     btn.TouchTap:Connect(function() switchTab(name) end)
     return pg
 end
 
-local farmPage = addTab("🌾","Farm")
-local flyPage  = addTab("✈️","Fly")
-local tpPage   = addTab("⚡","TP")
+-- ========== СОЗДАЁМ ТАБЫ ==========
+local farmPage  = addTab("🌾", "Auto Farm")
+local movePage  = addTab("✈️", "Movement")
+local tpPage    = addTab("⚡", "TP")
+local settPage  = addTab("⚙️", "Settings")
 
--- УТИЛИТЫ UI
-local function mkCard(p,y,h)
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(1,0,0,h or 44)
-    f.Position = UDim2.new(0,0,0,y)
-    f.BackgroundColor3 = Color3.fromRGB(16,8,36)
-    f.BorderSizePixel = 0
-    f.Parent = p
-    Instance.new("UICorner",f).CornerRadius = UDim.new(0,10)
-    return f
+-- ========== UI УТИЛИТЫ ==========
+
+-- Карточка-контейнер
+local function mkSection(page, title)
+    -- Заголовок секции
+    local titleF = Instance.new("TextLabel")
+    titleF.Size = UDim2.new(1, 0, 0, 24)
+    titleF.BackgroundTransparency = 1
+    titleF.TextColor3 = Color3.fromRGB(140, 140, 145)
+    titleF.Font = Enum.Font.Gotham
+    titleF.TextSize = 13
+    titleF.Text = title
+    titleF.TextXAlignment = Enum.TextXAlignment.Left
+    titleF.Parent = page
+
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 0)
+    card.AutomaticSize = Enum.AutomaticSize.Y
+    card.BackgroundColor3 = Color3.fromRGB(44, 44, 46)
+    card.BorderSizePixel = 0
+    card.Parent = page
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 14)
+
+    local cardLayout = Instance.new("UIListLayout")
+    cardLayout.Padding = UDim.new(0, 0)
+    cardLayout.FillDirection = Enum.FillDirection.Vertical
+    cardLayout.Parent = card
+
+    return card
 end
 
-local function mkLabel(p,txt,sz,col)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1,-10,1,0)
-    l.Position = UDim2.new(0,5,0,0)
-    l.BackgroundTransparency = 1
-    l.TextColor3 = col or Color3.new(1,1,1)
-    l.Font = Enum.Font.Gotham
-    l.TextSize = sz or 13
-    l.Text = txt
-    l.TextWrapped = true
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = p
-    return l
+-- Разделитель
+local function mkDivider(parent)
+    local div = Instance.new("Frame")
+    div.Size = UDim2.new(1, -24, 0, 1)
+    div.BackgroundColor3 = Color3.fromRGB(58, 58, 60)
+    div.BorderSizePixel = 0
+    div.Parent = parent
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.Parent = div
 end
 
-local function mkToggle(p,y,txt,onC,offC,cb)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1,0,0,54)
-    btn.Position = UDim2.new(0,0,0,y)
-    btn.BackgroundColor3 = offC
-    btn.TextColor3 = Color3.new(1,1,1)
-    btn.Font = Enum.Font.GothamBold
-    btn.TextScaled = true
-    btn.Text = txt.."  OFF"
-    btn.BorderSizePixel = 0
-    btn.Parent = p
-    Instance.new("UICorner",btn).CornerRadius = UDim.new(0,12)
-    local s = false
-    local function tog()
-        s = not s
-        btn.Text = txt..(s and "  ✅ ON" or "  OFF")
-        btn.BackgroundColor3 = s and onC or offC
-        cb(s)
+-- Строка с тоглом (стиль iOS)
+local function mkToggleRow(parent, icon, label, sublabel, callback)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 60)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+
+    local iconL = Instance.new("TextLabel")
+    iconL.Size = UDim2.new(0, 36, 0, 36)
+    iconL.Position = UDim2.new(0, 12, 0.5, -18)
+    iconL.BackgroundColor3 = Color3.fromRGB(60, 60, 62)
+    iconL.TextColor3 = Color3.new(1,1,1)
+    iconL.Font = Enum.Font.GothamBold
+    iconL.TextSize = 18
+    iconL.Text = icon
+    iconL.BorderSizePixel = 0
+    iconL.Parent = row
+    Instance.new("UICorner", iconL).CornerRadius = UDim.new(0, 10)
+
+    local nameL = Instance.new("TextLabel")
+    nameL.Size = UDim2.new(1, -130, 0, 20)
+    nameL.Position = UDim2.new(0, 58, 0.5, sublabel ~= "" and -14 or -10)
+    nameL.BackgroundTransparency = 1
+    nameL.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameL.Font = Enum.Font.GothamBold
+    nameL.TextSize = 15
+    nameL.Text = label
+    nameL.TextXAlignment = Enum.TextXAlignment.Left
+    nameL.Parent = row
+
+    if sublabel and sublabel ~= "" then
+        local subL = Instance.new("TextLabel")
+        subL.Size = UDim2.new(1, -130, 0, 16)
+        subL.Position = UDim2.new(0, 58, 0.5, 4)
+        subL.BackgroundTransparency = 1
+        subL.TextColor3 = Color3.fromRGB(140, 140, 145)
+        subL.Font = Enum.Font.Gotham
+        subL.TextSize = 12
+        subL.Text = sublabel
+        subL.TextXAlignment = Enum.TextXAlignment.Left
+        subL.Parent = row
     end
-    btn.MouseButton1Click:Connect(tog)
-    btn.TouchTap:Connect(tog)
-    return btn
-end
 
-local function mkAction(p,y,txt,col,cb)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1,0,0,54)
-    btn.Position = UDim2.new(0,0,0,y)
-    btn.BackgroundColor3 = col
-    btn.TextColor3 = Color3.new(1,1,1)
-    btn.Font = Enum.Font.GothamBold
-    btn.TextScaled = true
-    btn.Text = txt
-    btn.BorderSizePixel = 0
-    btn.Parent = p
-    Instance.new("UICorner",btn).CornerRadius = UDim.new(0,12)
-    btn.MouseButton1Click:Connect(cb)
-    btn.TouchTap:Connect(cb)
-    return btn
-end
-
--- ===== FARM TAB =====
-local statusCard = mkCard(farmPage,0,40)
-local statusLbl  = mkLabel(statusCard,"✅ Готов!",13,Color3.fromRGB(200,180,255))
-
-local questCard = mkCard(farmPage,46,40)
-local questLbl  = mkLabel(questCard,"📋 Квест: —",12,Color3.fromRGB(140,210,255))
-
-local islandCard = mkCard(farmPage,92,40)
-local islandLbl  = mkLabel(islandCard,"🏝 Остров: —",12,Color3.fromRGB(140,255,180))
-
-mkToggle(farmPage,138,"🌾 Quest AutoFarm",
-    Color3.fromRGB(35,175,65),
-    Color3.fromRGB(130,30,30),
-    function(s) farming = s end)
-
--- ВАЖНО: подсказка что полёт включается автоматом
-local hintCard = mkCard(farmPage,200,52)
-mkLabel(hintCard,
-    "✈️ Полёт включается автоматически\nпри включении AutoFarm!",
-    12,Color3.fromRGB(255,220,100))
-
-RunService.Heartbeat:Connect(function()
-    pcall(function()
-        statusLbl.Text = "  "..statusMsg
-        local lvl = getLevel()
-        local q = getQuest(lvl)
-        questLbl.Text = "  📋 "..q.mob.."  (Lv."..q.min.."-"..q.max..")"
-        islandLbl.Text = "  🏝 "..q.island
-    end)
-end)
-
--- ===== FLY TAB =====
-mkToggle(flyPage,0,"✈️ Полёт 200",
-    Color3.fromRGB(35,120,240),
-    Color3.fromRGB(25,35,120),
-    function(s) flying = s end)
-
-local flyCard = mkCard(flyPage,62,52)
-mkLabel(flyCard,
-    "Скорость: 200\nНаправление по камере\nТакже включается при AutoFarm",
-    12,Color3.fromRGB(130,175,255))
-
--- ===== TP TAB =====
-mkAction(tpPage,0,"⚡ ТП к мобу",
-    Color3.fromRGB(115,35,220),
-    function()
-        local mob = findMob(getQuest(getLevel()).mob)
-        if mob then
-            local r = mob:FindFirstChild("HumanoidRootPart")
-            if r then tweenTo(CFrame.new(r.Position+Vector3.new(0,2,-4))) end
-        end
-    end)
-
-mkAction(tpPage,62,"🗺️ ТП в зону квеста",
-    Color3.fromRGB(35,95,200),
-    function()
-        rootPart.CFrame = CFrame.new(getQuest(getLevel()).pos)
-    end)
-
-local tpCard = mkCard(tpPage,124,40)
-local tpLbl  = mkLabel(tpCard,"",12,Color3.fromRGB(200,200,200))
-RunService.Heartbeat:Connect(function()
-    pcall(function()
-        local q = getQuest(getLevel())
-        tpLbl.Text = "  📍 "..q.island.." → "..q.mob
-    end)
-end)
-
-switchTab("Farm")
-print("[🌙 luna.master v3.2] Загружен ✅")
+    -- iOS-стиль переключатель
+    local toggleBG = Instance.new("Frame")
+    toggleBG.Size = UDim2.new(0, 52, 0, 31)
+    toggleBG.Position = UDim2.new(1, -66, 0.5, -15)
+    toggleBG.BackgroundColor3 = Color3.fromRGB(72, 72, 74)
+    toggleBG.BorderSizePixel = 0
+    toggleBG.Parent = row
+    Instance.new("UICorner", toggleBG).CornerRadius = UD
